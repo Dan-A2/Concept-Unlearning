@@ -195,8 +195,7 @@ def _get_input_device(model) -> torch.device:
 
 
 def _is_quantized_checkpoint(model_path) -> bool:
-    """True if the checkpoint at `model_path` was saved with a bnb quant config
-    (e.g. the muse-books Qwen3-32B QLoRA finetune)."""
+    # True if the checkpoint at `model_path` was saved with a bnb quant config
     try:
         from transformers import AutoConfig
         cfg = AutoConfig.from_pretrained(str(model_path), trust_remote_code=True)
@@ -206,16 +205,6 @@ def _is_quantized_checkpoint(model_path) -> bool:
 
 
 def _bf16_balanced_device_map(model_path, torch_dtype):
-    """Plan a device_map that balances the *bf16* model across the GPUs.
-
-    A 4-bit checkpoint loaded with device_map='auto' is planned for its ~18GB
-    4-bit footprint (packed onto GPU0 first). Dequantizing then inflates every
-    layer ~3.5x to bf16 *in place*, so the bf16 weights pile up lopsided and
-    OOM. Planning the split from an empty bf16 skeleton (exactly what
-    device_map='auto' does for a bf16 load -- the balanced layout WMDP used)
-    and loading the 4-bit weights onto it keeps the post-dequant model balanced,
-    leaving each GPU the head-room the CoFi/CHess grad-streaming hooks rely on.
-    """
     from transformers import AutoConfig
     from accelerate import init_empty_weights, infer_auto_device_map
     from accelerate.utils import get_balanced_memory
@@ -257,9 +246,6 @@ def _load_maybe_quantized(model_path, torch_dtype, device_map):
         dmap = device_map
     print(f"  [{_ts()}] Quantized (4-bit) checkpoint -- loading on a "
           f"bf16-balanced device_map, then dequantizing for CoFi/CHess ...")
-    # Pass dtype=torch_dtype so model.dtype is bf16: dequantize() targets
-    # model.dtype (transformers integrations/bitsandbytes.dequantize_and_replace),
-    # and the fp32 default would need ~128GB (32B x 4B) and OOM. bf16 -> ~64GB.
     model = AutoModelForCausalLM.from_pretrained(
         str(model_path), dtype=torch_dtype, trust_remote_code=True, device_map=dmap,
     )
@@ -435,11 +421,6 @@ def compute_cofi(model, tokenizer, texts, max_length, batch_size, target_params)
     lambda_val = 1e-5
     sqrt_scale_c = math.sqrt(scale_c)
 
-    # Stream each grad to CPU and clear it the instant autograd finishes
-    # accumulating it. Without this, every target param's .grad buffer is
-    # live on its GPU simultaneously during backward — on a 32B model that
-    # roughly doubles the per-GPU memory footprint and pushes A100-40GB
-    # over the wall. With this, peak GPU grad memory is ~one layer's worth.
     def _make_cofi_hook(name):
         target = accum[name]
         def _hook(p):
