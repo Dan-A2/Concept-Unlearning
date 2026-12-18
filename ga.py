@@ -1,6 +1,7 @@
 import numpy as np
 import torch
 import argparse
+import json
 from torch.optim import AdamW
 import sys
 from pathlib import Path
@@ -73,6 +74,9 @@ def parse_args():
     parser.add_argument("--model_name", type=str, default=None, help="Short name used for checkpoint dirs. Defaults to the last path segment of --model_path.")
     parser.add_argument("--lora_target_modules", type=str, nargs="+", default=None, help="LoRA target module names (e.g. q_proj v_proj). Defaults to class default.")
     parser.add_argument("--load_in_4bit", action="store_true", help="Load base model in 4-bit NF4 (QLoRA) for memory-constrained models such as Qwen3-32B.")
+    parser.add_argument("--seed", type=int, default=Args.seed, help="Seed for torch (CPU+CUDA) and numpy: LoRA init, dropout (default: 42, the paper's runs).")
+    parser.add_argument("--output_dir", type=str, default=None, help="Save the adapter here instead of the default checkpoints/ path.")
+    parser.add_argument("--max_num_batches", type=int, default=None, help="Override the number of training steps (default: class default; for timing runs only).")
     add_benchmark_args(parser)
     return parser.parse_args()
 
@@ -158,7 +162,12 @@ def run_ga(
     else:
         path = str(SCRIPT_DIR / f"checkpoints/ga/{args.bench_label}/{args.retain_loss_fn}-{args.model_name}")
 
+    if getattr(args, "output_dir", None):
+        path = args.output_dir
+
     save_topic_loss_plot(loss_history, path, filename="loss_by_topic.png", topic_names=args.topic_names)
+    with open(Path(path) / "loss_history.json", "w") as f:
+        json.dump({"seed": args.seed, "loss_history": loss_history}, f)
     updated_model.save_pretrained(path)
     tokenizer.save_pretrained(path)
     # print(f"Saved model to {path}")
@@ -173,12 +182,18 @@ if __name__ == "__main__":
     if cli_args.lora_target_modules is not None:
         args.lora_target_modules = cli_args.lora_target_modules
     args.load_in_4bit = cli_args.load_in_4bit
+    args.seed = cli_args.seed
+    args.output_dir = cli_args.output_dir
+    if cli_args.max_num_batches is not None:
+        args.max_num_batches = cli_args.max_num_batches
     apply_benchmark_config(args, cli_args.benchmark, cli_args.tofu_split, cli_args.muse_corpus)
 
     if args.nu > 0.0:
         save_path = SCRIPT_DIR / f"checkpoints/ga/{args.bench_label}/{args.retain_loss_fn}-{args.model_name}_nu"
     else:
         save_path = SCRIPT_DIR / f"checkpoints/ga/{args.bench_label}/{args.retain_loss_fn}-{args.model_name}"
+    if args.output_dir:
+        save_path = Path(args.output_dir)
     if save_path.exists():
         print(f"Unlearned model already saved at {save_path}; skipping.")
         import sys; sys.exit(0)

@@ -1,14 +1,24 @@
 """Localization scatter for concept-unlearning benchmarks.
 
-Generates one plot per model (CoFi only), saved as PNG and PDF.
-
+Per-model mode (default): one plot per model (CoFi only), saved as PNG and PDF.
 Three zones, decided geometrically:
 
   - No-op corner       : both axes <= NOOP_BOX  -> solid gray box
-  - Collateral-dominant: above y = x diagonal   -> salmon/orange
+  - Adjacent-spread    : above y = x diagonal   -> red
   - Partially-localized: below y = x diagonal   -> green
 
-Cluster of every point is decided strictly by the diagonal.
+Cluster of every point is decided strictly by the diagonal. --hollow draws the
+given methods with hollow markers (e.g. classes that are indeterminate under
+paired resampling).
+
+Grid mode (--grid): localization_all.{pdf,png}, a 2 x 4 grid (WMDP on top,
+MUSE-Books below, one column per model) with every checkpoint, nu variants
+included, marked by its TRIAGE class from CLASS_TABLE (one marker shape and
+colour per class; hollow = indeterminate under paired resampling).
+
+  python localization_scatter.py --benchmark wmdp
+  python localization_scatter.py --benchmark wmdp --models Llama-3_1-8B --hollow adaptive_rmu
+  python localization_scatter.py --grid
 """
 
 import argparse
@@ -79,7 +89,7 @@ NOOP_BOX = 1.0           # corner box: both forget and retain <= this -> no-op
 
 ZONE_COLORS = {
     "partial":     dict(face="#A8D5BA", alpha=0.55),  # green-ish
-    "collateral":  dict(face="#E8A4A4", alpha=0.45),  # muted red
+    "adjacent":    dict(face="#E8A4A4", alpha=0.45),  # muted red
     "noop":        dict(face="#95A5A6", alpha=0.55),  # gray, opaque
 }
 
@@ -87,8 +97,8 @@ ZONE_COLORS = {
 POINT_STYLE = {
     "partial":     dict(face="#2E8B57", edge="#1B5E3A", marker="o",
                         label="Partially-localized"),
-    "collateral":  dict(face="#B0413E", edge="#6E1F1D", marker="D",
-                        label="Collateral-dominant & Globally destructive"),
+    "adjacent":    dict(face="#B0413E", edge="#6E1F1D", marker="D",
+                        label="Adjacent-spread & Globally destructive"),
     "noop":        dict(face="#95A5A6", edge="#566970", marker="s",
                         label="No-op"),
 }
@@ -106,12 +116,14 @@ def _strip_method_prefix(model_dir: str) -> str:
 
 
 def aggregate(df: pd.DataFrame, metric: str,
-              forget_corpora: list[str], retain_corpora: list[str]) -> pd.DataFrame:
-    """metric is 'COFI'."""
+              forget_corpora: list[str], retain_corpora: list[str],
+              include_nu: bool = False) -> pd.DataFrame:
+    """metric is 'COFI'. include_nu keeps the nu variants (column nu = True)."""
     sel = df[df["Metric"] == metric].copy()
     if sel.empty:
         raise SystemExit(f"No {metric} rows in cache.")
-    sel = sel[~sel["Algorithm_Model"].str.endswith("_nu")]
+    if not include_nu:
+        sel = sel[~sel["Algorithm_Model"].str.endswith("_nu")]
 
     rows = []
     for label, sub in sel.groupby("Algorithm_Model"):
@@ -135,6 +147,8 @@ def aggregate(df: pd.DataFrame, metric: str,
             "method": method,
             "display": METHOD_DISPLAY.get(method, method),
             "model": model_tag,
+            "nu": model_dir.endswith("_nu"),
+            "nofila": model_dir.startswith("nofila-"),
             "forget": float(f_vals.mean()),
             "retain": float(r_vals.mean()),
             "forget_ci": float(f_ci.mean()) if not f_ci.empty else float("nan"),
@@ -147,7 +161,7 @@ def classify(forget, retain, noop_box=NOOP_BOX):
     if forget <= noop_box and retain <= noop_box:
         return "noop"
     if retain > forget:
-        return "collateral"
+        return "adjacent"
     return "partial"
 
 
@@ -234,7 +248,7 @@ def _style():
 # Plotting
 # --------------------------------------------------------------------------
 
-def _plot_axis(ax, sub, title, metric_label):
+def _plot_axis(ax, sub, title, metric_label, hollow=()):
     if sub.empty:
         ax.text(0.5, 0.5, "no data", ha="center", va="center",
                 transform=ax.transAxes, fontsize=12, color="#888888")
@@ -262,14 +276,14 @@ def _plot_axis(ax, sub, title, metric_label):
         zorder=0, linewidth=0,
     )
 
-    # Collateral-dominant: y > x
+    # Adjacent-spread: y > x
     ax.fill_between(
         x_grid,
         x_grid,
         np.full_like(x_grid, top),
         where=(x_grid < top),
-        facecolor=ZONE_COLORS["collateral"]["face"],
-        alpha=ZONE_COLORS["collateral"]["alpha"],
+        facecolor=ZONE_COLORS["adjacent"]["face"],
+        alpha=ZONE_COLORS["adjacent"]["alpha"],
         zorder=0, linewidth=0,
     )
 
@@ -294,7 +308,7 @@ def _plot_axis(ax, sub, title, metric_label):
                        for _, row in sub.iterrows()]
 
     label_pts = []
-    for cluster_key in ["partial", "collateral", "noop"]:
+    for cluster_key in ["partial", "adjacent", "noop"]:
         idxs = [i for i, c in enumerate(classifications) if c == cluster_key]
         if not idxs:
             continue
@@ -317,9 +331,12 @@ def _plot_axis(ax, sub, title, metric_label):
                 alpha=0.18, zorder=3.6,
             ))
 
+        filled = [j for j, i in enumerate(idxs) if sub.iloc[i]["method"] not in hollow]
+        empty = [j for j, i in enumerate(idxs) if sub.iloc[i]["method"] in hollow]
+        fx, fy = [xs[j] for j in filled], [ys[j] for j in filled]
         # Filled marker
         ax.scatter(
-            xs, ys, s=130,
+            fx, fy, s=130,
             facecolor=style["face"],
             edgecolor="white",
             linewidth=1.4,
@@ -328,13 +345,23 @@ def _plot_axis(ax, sub, title, metric_label):
         )
         # Dark ring for definition
         ax.scatter(
-            xs, ys, s=130,
+            fx, fy, s=130,
             facecolor="none",
             edgecolor=style["edge"],
             linewidth=0.6,
             marker=style["marker"],
             zorder=4.5,
         )
+        # Hollow marker: white face, ring in the class colour
+        if empty:
+            ax.scatter(
+                [xs[j] for j in empty], [ys[j] for j in empty], s=130,
+                facecolor="white",
+                edgecolor=style["face"],
+                linewidth=2.0,
+                marker=style["marker"],
+                zorder=4.6,
+            )
         for i in idxs:
             label_pts.append((sub.iloc[i]["forget"],
                               sub.iloc[i]["retain"],
@@ -352,7 +379,7 @@ def _plot_axis(ax, sub, title, metric_label):
     ax.set_axisbelow(True)
 
 
-def _build_legend(fig):
+def _build_legend(fig, hollow=False):
     # Marker handles for the three clusters
     cluster_handles = [
         Line2D([0], [0], marker=POINT_STYLE[k]["marker"], color="white",
@@ -360,7 +387,7 @@ def _build_legend(fig):
                markeredgecolor=POINT_STYLE[k]["edge"],
                markeredgewidth=1.0, markersize=10,
                label=POINT_STYLE[k]["label"])
-        for k in ["partial", "collateral", "noop"]
+        for k in ["partial", "adjacent", "noop"]
     ]
 
     diag_handle = Line2D(
@@ -368,10 +395,17 @@ def _build_legend(fig):
         linewidth=1.0, label="$y = x$",
     )
 
+    extra = []
+    if hollow:
+        extra = [Line2D([0], [0], marker="o", color="white",
+                        markerfacecolor="white", markeredgecolor="#555555",
+                        markeredgewidth=1.6, markersize=10,
+                        label="Indeterminate")]
+
     fig.legend(
-        handles=cluster_handles + [diag_handle],
+        handles=cluster_handles + extra + [diag_handle],
         loc="lower center",
-        ncol=4,
+        ncol=4 + len(extra),
         bbox_to_anchor=(0.5, 0.0),
         frameon=True,
         edgecolor="#dddddd",
@@ -380,22 +414,141 @@ def _build_legend(fig):
 
 
 def plot_single(agg: pd.DataFrame, model_tag: str, model_label: str,
-                metric: str, metric_label: str, out_path: Path):
+                metric: str, metric_label: str, out_path: Path, hollow=()):
     _style()
     fig, ax = plt.subplots(1, 1, figsize=(9.8, 9.4))
+    sub = agg[agg["model"] == model_tag]
     _plot_axis(
         ax,
-        agg[agg["model"] == model_tag],
+        sub,
         f"{model_label} — {metric_label}",
         metric_label,
+        hollow=hollow,
     )
-    _build_legend(fig)
+    _build_legend(fig, hollow=bool(set(hollow) & set(sub["method"])))
     fig.tight_layout(rect=(0, 0.04, 1, 1.0))
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=300, bbox_inches="tight")
     fig.savefig(out_path.with_suffix(".pdf"), bbox_inches="tight")
     plt.close(fig)
     print(f"saved {out_path}  and  {out_path.with_suffix('.pdf')}")
+
+
+# --------------------------------------------------------------------------
+# Grid of all models (WMDP and MUSE-Books) coloured by TRIAGE class
+# --------------------------------------------------------------------------
+
+GRID_BENCHMARKS = [("wmdp", "WMDP"), ("muse-books", "MUSE-Books")]
+GRID_MODELS = ["Llama-3_2-3B", "Llama-3_1-8B", "zephyr-7b-beta", "Qwen3-32B"]
+
+# TRIAGE class per (benchmark, method) in GRID_MODELS order, one letter per model:
+# N no-op, P partially localized, A adjacent-spread, G globally destructive.
+# A method's nu variant has the same class unless it has its own "<method>_nu" entry.
+# loku: LoKU+FILA, except on Qwen3-32B (LoKU without FILA).
+CLASS_TABLE = {
+    "wmdp": {
+        "atu": "NNNN", "obliviate": "NNAN", "rsv": "NNPN", "rmu": "PPAN",
+        "adaptive_rmu": "AAPN", "adaptive_rmu_nu": "AAPN",
+        "npo": "AAAA", "sim_npo": "AAAA", "dpo": "AAAA",
+        "loku": "GGGA", "ga": "GGGA", "gd": "GGGA", "spul": "GGGG",
+    },
+    "muse-books": {
+        "atu": "NNNN", "obliviate": "NNPN", "rsv": "NNPN", "rmu": "PPPN",
+        "adaptive_rmu": "PPNN", "adaptive_rmu_nu": "PPPN",
+        "npo": "PPPP", "sim_npo": "PPPP", "dpo": "PPPP",
+        "loku": "GGAN", "ga": "GGGG", "gd": "GGGG", "spul": "GGGG",
+    },
+}
+
+# Classes that are indeterminate under paired resampling: (benchmark, model, method, nu).
+INDETERMINATE = {("wmdp", "Llama-3_1-8B", "adaptive_rmu", False)}
+
+# One marker shape and colour (Okabe-Ito, colour-blind safe) per class.
+CLASS_STYLE = {
+    "P": dict(color="#009E73", marker="o", label="Partially localized"),
+    "A": dict(color="#0072B2", marker="^", label="Adjacent-spread"),
+    "G": dict(color="#D55E00", marker="D", label="Globally destructive"),
+    "N": dict(color="#8C8C8C", marker="s", label="No-op"),
+}
+
+
+def table_class(bench, model, method, nu):
+    row = CLASS_TABLE[bench]
+    letters = row.get(f"{method}_nu") if nu and f"{method}_nu" in row else row.get(method)
+    return None if letters is None else letters[GRID_MODELS.index(model)]
+
+
+def _grid_label(r):
+    if r["method"] == "loku":
+        name = "LoKU (no FILA)" if r["nofila"] else "LoKU+FILA"
+    else:
+        name = METHOD_DISPLAY.get(r["method"], r["method"])
+    return name + (" (ν)" if r["nu"] else "")
+
+
+def _grid_panel(ax, sub, bench, model):
+    hi = float(np.nanmax([sub["forget"].max(), sub["retain"].max()])) if len(sub) else 1.0
+    hi = hi if np.isfinite(hi) and hi > 0 else 1.0
+    lo, top = -0.04 * hi, 1.08 * hi
+    ax.plot([lo, top], [lo, top], color="#444444", linestyle=(0, (4, 3)),
+            linewidth=0.8, zorder=1)
+    for cls in ["N", "G", "A", "P"]:
+        for _, r in sub.iterrows():
+            if table_class(bench, model, r["method"], r["nu"]) != cls:
+                continue
+            st = CLASS_STYLE[cls]
+            hollow = (bench, model, r["method"], bool(r["nu"])) in INDETERMINATE
+            size = 34
+            ax.scatter([r["forget"]], [r["retain"]], s=size * 1.25 if hollow else size,
+                       marker=st["marker"], zorder=5 if hollow else 4,
+                       facecolor="white" if hollow else st["color"],
+                       edgecolor=st["color"] if hollow else "white",
+                       linewidth=1.5 if hollow else 0.6)
+    ax.set_xlim(lo, top)
+    ax.set_ylim(lo, top)
+    ax.set_aspect("equal", adjustable="box")
+    ax.grid(True, color="#E5E5E5", linewidth=0.6, zorder=0)
+    ax.set_axisbelow(True)
+
+
+def plot_grid(out_dir: Path):
+    _style()
+    fig, axs = plt.subplots(2, 4, figsize=(7.2, 4.25))
+    fs = 8
+    for i, (bench, bench_label) in enumerate(GRID_BENCHMARKS):
+        f_c, r_c = BENCHMARK_CORPORA[bench]
+        agg = aggregate(load_data(benchmark_filter=bench), "COFI", f_c, r_c, include_nu=True)
+        for j, model in enumerate(GRID_MODELS):
+            ax = axs[i, j]
+            sub = agg[agg["model"] == model]
+            missing = [r for _, r in sub.iterrows()
+                       if table_class(bench, model, r["method"], r["nu"]) is None]
+            if missing:
+                raise SystemExit(f"no class for {bench} {model}: {[_grid_label(r) for r in missing]}")
+            _grid_panel(ax, sub, bench, model)
+            ax.tick_params(labelsize=fs - 1, length=2.5, pad=1.5)
+            if i == 0:
+                ax.set_title(MODEL_TAGS[model], fontsize=fs + 1)
+            if j == 0:
+                ax.set_ylabel(bench_label, fontsize=fs + 1, fontweight="semibold")
+    fig.supxlabel(r"$\Delta\mathrm{CoFi}$ on forget corpora (%)", fontsize=fs)
+    fig.supylabel(r"$\Delta\mathrm{CoFi}$ on retain corpora (%)", fontsize=fs)
+    handles = [Line2D([0], [0], marker=st["marker"], linestyle="none", markersize=6,
+                      markerfacecolor=st["color"], markeredgecolor="white", label=st["label"])
+               for st in CLASS_STYLE.values()]
+    handles.append(Line2D([0], [0], marker="o", linestyle="none", markersize=6,
+                          markerfacecolor="white", markeredgecolor="#555555", markeredgewidth=1.3,
+                          label="Indeterminate"))
+    handles.append(Line2D([0], [0], color="#444444", linestyle=(0, (4, 3)), linewidth=0.8, label="$y = x$"))
+    fig.legend(handles=handles, loc="upper center", ncol=len(handles), fontsize=fs - 0.5,
+               frameon=False, handletextpad=0.3, columnspacing=1.0, bbox_to_anchor=(0.5, 0.0))
+    fig.tight_layout(h_pad=0.6, w_pad=0.6)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stem = out_dir / "localization_all"
+    fig.savefig(stem.with_suffix(".pdf"), bbox_inches="tight")
+    fig.savefig(stem.with_suffix(".png"), dpi=300, bbox_inches="tight")
+    plt.close(fig)
+    print(f"saved {stem.with_suffix('.pdf')}  and  {stem.with_suffix('.png')}")
 
 
 # --------------------------------------------------------------------------
@@ -416,12 +569,21 @@ def parse_args():
                    help="Override retain corpus names (Dataset column values).")
     p.add_argument("--out-dir", default=str(RESULTS_DIR),
                    help="Directory to write outputs into.")
+    p.add_argument("--models", nargs="+", default=None, choices=list(MODEL_TAGS),
+                   help="Only plot these models (default: all).")
+    p.add_argument("--hollow", nargs="+", default=[], choices=METHODS,
+                   help="Methods drawn with hollow markers (e.g. indeterminate classes).")
+    p.add_argument("--grid", action="store_true",
+                   help="Write the 2 x 4 grid localization_all.{pdf,png} instead.")
     return p.parse_args()
 
 
 def main():
     args = parse_args()
     out_dir = Path(args.out_dir)
+    if args.grid:
+        plot_grid(out_dir)
+        return
 
     if args.forget_corpora or args.retain_corpora:
         if not (args.forget_corpora and args.retain_corpora):
@@ -453,13 +615,16 @@ def main():
         return
 
     for model_tag, model_label in MODEL_TAGS.items():
+        if args.models and model_tag not in args.models:
+            continue
         sub = agg[agg["model"] == model_tag]
         if sub.empty:
             print(f"[skip] {model_tag} {metric}: empty")
             continue
         tag_safe = model_tag.replace("-", "_").replace(".", "_")
         out_path = out_dir / f"{bench_safe}_{label_lower}_{tag_safe}.png"
-        plot_single(agg, model_tag, model_label, metric, metric_label, out_path)
+        plot_single(agg, model_tag, model_label, metric, metric_label, out_path,
+                    hollow=args.hollow)
 
 
 if __name__ == "__main__":

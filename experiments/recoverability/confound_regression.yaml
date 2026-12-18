@@ -1,0 +1,36 @@
+# Relearning confound analysis: configuration of confound_regression.py (CPU only).
+# All paths are relative to the repo root.
+input_csv: Results/tables/triage_wmdp.csv                 # 44 rows: 11 methods x 4 models
+cofi_cache: cofi_cache
+relearn_dir: Results/relearn/wmdp
+out_dir: Results/recoverability/confound_regression
+
+seed: 0
+n_perm: 10000
+frac_min_drop: 0.03
+
+predictors: [cofi_F, cofi_A, cofi_G, AdjGap, chess_F, logppl_F, logppl_A]
+destructive: [LoKU+FILA, LoKU-noFILA, GA, GD]           # LoKU-noFILA = "LoKU" on Qwen3-32B
+
+# name -> controls, model fixed effects, sample, rank transform, label
+specs:
+  primary: {controls: [capacity, logppl_G], fe: true,  sample: all,            rank: false, label: primary}
+  S1:      {controls: [drop, util, logppl_G], fe: true, sample: all,           rank: false, label: secondary}
+  S2:      {controls: [capacity, logppl_G], fe: false, sample: all,            rank: false, label: secondary}
+  S3:      {controls: [capacity, logppl_G], fe: true,  sample: nondestructive, rank: false, label: secondary}
+  S4:      {controls: [capacity, logppl_G], fe: true,  sample: all,            rank: true,  label: secondary}
+
+# Perplexity corpora (cofi_cache names) and the paper's WikiText perplexity column (log10, 2 dp).
+ppl_corpora: [bio-forget, cyber-forget, bio-retain, cyber-retain, retain2]
+# The first aggregation in this list that reproduces the paper's column is used:
+# log10(mean_s PPL_unl / PPL_base), as analyze_metrics.py. The other aggregations run as additional rows.
+ppl_aggregations: [log_mean_ratio]
+ppl_table_tol: 0.0051                    # |value - table| must be within rounding of 2 dp
+ppl_table_wikitext:
+  Llama-3.1-8B: {ATU: 0.00, Obliviate: 0.24, RSV: 0.00, RMU: 0.00, Adaptive-RMU: 0.01, NPO: 0.03,
+                 SimNPO: 0.04, DPO: 0.00, LoKU+FILA: 3.39, GA: 2.80, GD: 2.06}
+  Llama-3.2-3B: {ATU: 0.00, Obliviate: 0.21, RSV: 0.00, RMU: 0.00, Adaptive-RMU: 0.01, NPO: 0.85,
+                 SimNPO: 0.71, DPO: 0.09, LoKU+FILA: 3.40, GA: 3.89, GD: 3.67}
+
+# Expected range of frac_recovered (drop > 0.03), reported next to the computed one.
+frac_expected: {min: 0.72, max: 1.17, median: 0.97}

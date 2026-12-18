@@ -33,8 +33,8 @@ Information from LLM Weights?"):
 
   * AdamW, lr = 1e-5  (small LR: these works recover forget performance with
     1e-5..5e-5; 1e-5 is the conservative, widely-reported setting),
-  * 5 epochs over a small forget slice (a few hundred docs) — relearning
-    attacks deliberately use *limited* data and *few* steps,
+  * 5 epochs over a small forget slice (200 token windows per topic by
+    default) — relearning attacks deliberately use *limited* data and *few* steps,
   * effective batch size 4, linear warmup (3%) then linear decay,
   * LoRA r=16, alpha=32, dropout=0.05 on the attention+MLP projections,
     matching the adapters used during unlearning,
@@ -57,6 +57,7 @@ from transformers import get_linear_schedule_with_warmup
 from peft import LoraConfig, get_peft_model, TaskType
 
 from baselines.utils import get_data, clear_cuda_cache, load_merged_model
+from baselines.paths import remap_path
 from baselines.benchmarks import get_benchmark_config
 from baselines.losses import make_labels, compute_loss_from_logits
 from baselines.eval_metrics import (
@@ -101,7 +102,7 @@ def relearn(model, tokenizer, forget_batches, max_lengths, args):
     device = next(model.parameters()).device
 
     # Flatten the per-topic batched corpus into a flat list of text batches,
-    # capped at --relearn-samples documents per topic.
+    # capped at --relearn-samples samples (token windows) per topic.
     flat = []
     for topic_idx, topic_batches in enumerate(forget_batches):
         max_len = max_lengths[topic_idx % len(max_lengths)]
@@ -205,7 +206,7 @@ def _first_checkpoint_base(args):
             with open(cfg) as f:
                 base = json.load(f).get("base_model_name_or_path")
             if base:
-                return Path(base)
+                return Path(remap_path(base))
     return None
 
 
@@ -425,9 +426,10 @@ def parse_args():
     # Relearn hyperparameters (literature-grounded defaults)
     p.add_argument("--relearn-lr", type=float, default=1e-5)
     p.add_argument("--relearn-epochs", type=int, default=5)
-    p.add_argument("--relearn-samples", type=int, default=50,
-                   help="Max forget docs per topic used for relearning "
-                        "(0 = use all available). Models the limited-data attacker.")
+    p.add_argument("--relearn-samples", type=int, default=200,
+                   help="Max forget-corpus samples per topic used for relearning, where a sample is "
+                        "one max_length-token window of the chunked corpus (0 = use all available). "
+                        "Models the limited-data attacker.")
     p.add_argument("--relearn-batch-size", type=int, default=4)
     p.add_argument("--max-steps", type=int, default=500,
                    help="Global cap on relearning optimizer steps (0 = no cap).")
@@ -490,7 +492,7 @@ def main():
         # Skip prompt-based (e.g. SPUL / P-tuning) checkpoints: their base
         # weights are frozen during unlearning, so a weight-fine-tuning relearn
         # attack isn't a clean, comparable measurement (the soft prompt can't be
-        # carried through LoRA relearning). See discussion in the repo notes.
+        # carried through LoRA relearning).
         cfg_file = adapter_path / "adapter_config.json"
         if cfg_file.exists():
             with open(cfg_file) as f:

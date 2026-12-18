@@ -1,4 +1,4 @@
-"""CoFi/CHess robustness ablation for the rebuttal.
+"""CoFi/CHess robustness ablation.
 
 Answers "how sensitive are CoFi/CHess conclusions to the diagonal
 approximation setup (sample size / probe count / parameter subset)?" on the 8B
@@ -50,7 +50,7 @@ Extra safety valves:
   * --ckpt-every-probes / --ckpt-every-batches write intermediate resume state
     *between* breakpoints (the long K=4 -> K=8 stretch), at the cost of extra
     ~28GB writes.
-  * SIGUSR1/SIGTERM (see the slurm script's --signal=B:USR1@600) trigger a
+  * SIGUSR1/SIGTERM (e.g. Slurm's --signal=B:USR1@600) trigger a
     clean checkpoint-and-exit at the next safe point instead of losing the
     partial accumulator.
   * Per-breakpoint drop numbers are committed to the results JSON as soon as

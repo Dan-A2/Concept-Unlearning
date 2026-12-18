@@ -1,4 +1,4 @@
-"""E3 - Adjacency diagnostic: CoFi Fisher-overlap AND sentence-embedding, both.
+"""Adjacency diagnostic: CoFi Fisher-overlap AND sentence-embedding, both.
 
 Operational test of whether a candidate Adjacent-Retain set C_A is valid,
 via two independent mechanisms:
@@ -25,7 +25,7 @@ evidence for the same claim, one structural (model-internal), one semantic
 (content-only). WMDP high vs MUSE-Books low on the CoFi side is the expected
 cross-benchmark contrast.
 
-Output: Results/rebuttal/adjacency_diagnostic.csv
+Output: Results/analysis/adjacency_diagnostic.csv
 """
 
 import argparse

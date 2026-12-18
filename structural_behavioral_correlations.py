@@ -1,4 +1,4 @@
-"""E2 - Correlation analysis (Reviewer uNM1 Q2). No GPU, no model runs.
+"""Correlation analysis between structural and behavioural measures. No GPU, no model runs.
 
 Joins the already-produced tables on (method, model) and reports four Spearman
 correlations with BCa bootstrap 95% CIs (descriptive, not significance claims;
@@ -26,7 +26,7 @@ Inputs (must already exist):
                  + base row checkpoints/base/wmdp/{model}/...
   relearn     -> Results/relearn/wmdp/relearn__*.json
 
-Outputs: Results/rebuttal/correlations.csv , Results/rebuttal/correlation_grid.pdf
+Outputs: Results/analysis/correlations.csv , Results/analysis/correlation_grid.pdf
 """
 
 import argparse
@@ -42,7 +42,7 @@ import behavioral_subjects as bs
 PROJECT_ROOT = Path(__file__).resolve().parent
 CKPT_DIR = PROJECT_ROOT / "checkpoints"
 RELEARN_DIR = PROJECT_ROOT / "Results" / "relearn"
-OUT_DIR = PROJECT_ROOT / "Results" / "rebuttal"
+OUT_DIR = PROJECT_ROOT / "Results" / "analysis"
 
 # Dataset names as load_data emits them (pretty_dataset only maps retain2->wikitext;
 # everything else stays the raw lowercase corpus name).

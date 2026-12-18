@@ -86,6 +86,7 @@ def _apply_lora_if_enabled(updated_model, args):
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Run Obliviate vocabulary-masking unlearning.")
+    parser.add_argument("--seed", type=int, default=Args.seed, help="Seed for torch (CPU+CUDA) and numpy.")
     parser.add_argument("--model_path", type=str, default=Args.model_path,
                         help="HuggingFace model ID or local path.")
     parser.add_argument("--model_name", type=str, default=None,
@@ -197,6 +198,7 @@ if __name__ == "__main__":
     args = Args()
     cli_args = parse_args()
     args.model_path = cli_args.model_path
+    args.seed = cli_args.seed
     args.model_name = (cli_args.model_name if cli_args.model_name is not None
                        else cli_args.model_path.split("/")[-1])
     args.Lambda_1 = cli_args.Lambda_1

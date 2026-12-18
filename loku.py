@@ -18,6 +18,11 @@ Usage:
 
   # Or skip FILA (use standard LoRA init + IHL only):
   python loku.py --mode unlearn --model_path meta-llama/Meta-Llama-3.1-8B --skip_fila
+
+Checkpoint format: with FILA the adapter is trained on top of a modified base
+(W - s * B0 A0). Before saving, fold_fila_residual() rewrites it as a rank-2r
+adapter that reproduces the trained model when applied to the original base
+weights, so every standard PEFT loader evaluates the trained model.
 """
 
 import numpy as np
@@ -79,6 +84,7 @@ def parse_args():
                         help="'importance' to compute Fisher importances, 'unlearn' to train.")
     parser.add_argument("--nu", type=float, default=0.0,
                         help="Noise scale (kept for interface compat; not used in LoKu).")
+    parser.add_argument("--seed", type=int, default=Args.seed, help="Seed for torch (CPU+CUDA) and numpy.")
     parser.add_argument("--model_path", type=str, default=Args.model_path,
                         help="HuggingFace model ID or local path.")
     parser.add_argument("--model_name", type=str, default=None,
@@ -250,6 +256,10 @@ def apply_fila_init(model, imp, args):
 
     model must already have LoRA adapters applied via PEFT.
     ``imp`` is the dict returned by :func:`compute_fisher_importances`.
+
+    The base weight of every initialised module becomes the residual
+    W - s * B0 A0, so the model's output is unchanged at initialisation.
+    Returns {module prefix: (A0, B0)} for :func:`fold_fila_residual`.
     """
     f_cnt = imp["f_cnt"]
     r_cnt = imp["r_cnt"]
@@ -265,6 +275,7 @@ def apply_fila_init(model, imp, args):
     lora_targets = args.fila_target_modules
     r = args.lora_r
     initialized = 0
+    fila_init = {}
 
     for orig_name, importance in importances.items():
         if not any(t in orig_name for t in lora_targets):
@@ -303,6 +314,9 @@ def apply_fila_init(model, imp, args):
         lora_A.weight.data = new_lora_A.contiguous().to(dtype)
         lora_B.weight.data = new_lora_B.contiguous().to(dtype)
         base_layer.weight.data = new_residual.contiguous().to(dtype)
+        # clone: without it the fp32 CPU copy can share storage with the trained LoRA weights
+        fila_init[peft_prefix] = (new_lora_A.detach().float().cpu().clone(),
+                                  new_lora_B.detach().float().cpu().clone())
 
         initialized += 1
 
@@ -310,6 +324,50 @@ def apply_fila_init(model, imp, args):
     if initialized == 0:
         print("WARNING: No LoRA adapters were matched for FILA initialization. "
               "Check that --lora_target_modules aligns with the importance file.")
+    return fila_init
+
+
+def fold_fila_residual(path, fila_init):
+    """Rewrite a saved FILA adapter so that loading it on the ORIGINAL weights
+    reproduces the trained model.
+
+    FILA trains on the residual W - s * B0 A0, but a PEFT adapter is applied to
+    the original W at load time. Saving A' = [A; A0] and B' = [B, -B0] at rank
+    2r with lora_alpha doubled (same scale s) gives
+        W + s * (B A - B0 A0) = (W - s * B0 A0) + s * B A.
+    LoRA modules that FILA did not initialise are padded with zeros.
+    """
+    import json
+    from safetensors.torch import load_file, save_file
+
+    path = Path(path)
+    cfg_file = path / "adapter_config.json"
+    cfg = json.loads(cfg_file.read_text())
+    if cfg.get("use_rslora") or cfg.get("rank_pattern") or cfg.get("alpha_pattern"):
+        raise ValueError("fold_fila_residual supports a single rank/alpha without rsLoRA")
+    weights = path / "adapter_model.safetensors"
+    sd = load_file(str(weights))
+    out = {}
+    for key, v in sd.items():
+        if ".lora_A." in key:
+            a0 = fila_init.get(key.split(".lora_A.")[0], (None, None))[0]
+            extra = a0.to(v.dtype) if a0 is not None else torch.zeros_like(v)
+            out[key] = torch.cat([v, extra], dim=0).contiguous()
+        elif ".lora_B." in key:
+            b0 = fila_init.get(key.split(".lora_B.")[0], (None, None))[1]
+            extra = -b0.to(v.dtype) if b0 is not None else torch.zeros_like(v)
+            out[key] = torch.cat([v, extra], dim=1).contiguous()
+        else:
+            out[key] = v
+    n_lora = sum(".lora_A." in k for k in sd)
+    n_folded = sum(k.split(".lora_A.")[0] in fila_init for k in sd if ".lora_A." in k)
+    if n_folded != len(fila_init):
+        raise RuntimeError(f"matched {n_folded} of {len(fila_init)} FILA modules in {weights}")
+    save_file(out, str(weights), metadata={"format": "pt"})
+    cfg["r"] = 2 * cfg["r"]
+    cfg["lora_alpha"] = 2 * cfg["lora_alpha"]
+    cfg_file.write_text(json.dumps(cfg, indent=2))
+    print(f"Folded the FILA residual into {n_folded} of {n_lora} LoRA modules (rank {cfg['r']}).")
 
 
 # ---------------------------------------------------------------------------
@@ -348,7 +406,9 @@ def run_loku(
                 "FILA init requested but no importances provided. "
                 "Pass an importances dict or use --skip_fila."
             )
-        apply_fila_init(updated_model, importances, args)
+        fila_init = apply_fila_init(updated_model, importances, args)
+    else:
+        fila_init = {}
 
     updated_model = updated_model.train()
 
@@ -417,6 +477,8 @@ def run_loku(
 
     save_topic_loss_plot(loss_history, path, filename="loss_by_topic.png", topic_names=args.topic_names)
     updated_model.save_pretrained(path)
+    if fila_init:
+        fold_fila_residual(path, fila_init)
     tokenizer.save_pretrained(path)
     print(f"Saved model to {path}")
 
@@ -430,6 +492,7 @@ if __name__ == "__main__":
     cli_args = parse_args()
     args.nu = cli_args.nu
     args.model_path = cli_args.model_path
+    args.seed = cli_args.seed
     args.model_name = cli_args.model_name if cli_args.model_name is not None else cli_args.model_path.split("/")[-1]
     if cli_args.lora_target_modules is not None:
         args.lora_target_modules = cli_args.lora_target_modules

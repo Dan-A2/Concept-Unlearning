@@ -268,15 +268,19 @@ def load_model_and_tokenizer(
         import json
         with open(adapter_cfg) as f:
             cfg = json.load(f)
-        base_model_name = cfg.get("base_model_name_or_path", "HuggingFaceH4/zephyr-7b-beta")
+        from baselines.paths import remap_path
+        base_model_name = remap_path(cfg.get("base_model_name_or_path", "HuggingFaceH4/zephyr-7b-beta"))
         print(f"  [{_ts()}] Adapter detected — loading base model {base_model_name} ...")
         # 4-bit base (e.g. muse-books Qwen finetune) is dequantized to bf16 on a
         # balanced device_map so the merged LoRA has float weights CoFi can
         # differentiate, without OOMing on an unbalanced dequant.
         base = _load_maybe_quantized(base_model_name, torch_dtype, device_map)
-        model = PeftModel.from_pretrained(base, model_path)
         peft_type = cfg.get("peft_type", "LORA").upper()
         MERGEABLE = {"LORA", "LOHA", "LOKR", "ADALORA", "IA3", "VERA", "BONE"}
+        if peft_type not in MERGEABLE:
+            from baselines.utils import merge_phase1_lora
+            base = merge_phase1_lora(base, model_path)   # SPUL: phase-1 LoRA under the prompt
+        model = PeftModel.from_pretrained(base, model_path)
         if peft_type in MERGEABLE:
             print(f"  [{_ts()}] Merging adapter ({peft_type}) ...")
             model = model.merge_and_unload()
@@ -891,7 +895,7 @@ def parse_args():
                         "Unlearned --checkpoint args are ignored.")
     p.add_argument("--require-base-cache", action="store_true",
                    help="Refuse to (re)compute base metrics; require .pt cache to exist. "
-                        "Use this on the per-checkpoint slurms once base eval has run.")
+                        "Use this for per-checkpoint runs once the base evaluation has run.")
     p.add_argument("--batch-size", type=int, default=4,
                    help="Batch size for CoFi/CHess gradient computation.")
     p.add_argument("--batch-size-grad", type=int, default=4)
@@ -1089,7 +1093,7 @@ def main():
         raise SystemExit(
             f"--require-base-cache is set but {len(missing_cofi_pt)} CoFi / "
             f"{len(missing_chess_pt)} CHess / {len(missing_ppl)} PPL base entries "
-            f"are missing. Run the base-eval slurm first."
+            f"are missing. Run the base evaluation (test.py on the base model) first."
         )
 
     if not need_model:

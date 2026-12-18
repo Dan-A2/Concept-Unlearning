@@ -51,7 +51,7 @@ class _Tee:
                 st.flush()
             except Exception:
                 pass
-# Focused per-question adjacent probe written by behavioral_adjacent.slurm.
+# Focused per-question adjacent probe written by behavioral_eval.py --log-samples on the adjacent MMLU subjects.
 ADJACENT_DIR = PROJECT_ROOT / "Results" / "behavioral_adjacent"
 # Relearning-attack outputs (before/after/recovery) written by relearn_attack.py.
 RELEARN_DIR = PROJECT_ROOT / "Results" / "relearn"
@@ -276,7 +276,7 @@ def _sample_correct(rec):
 
 def collect_adjacent(model_filter=None):
     """Return {model: {method_label: {task: (n_correct, n_total)}}} from the
-    per-question sample files written by behavioral_adjacent.slurm."""
+    per-question sample files written by behavioral_eval.py --log-samples on the adjacent MMLU subjects."""
     out: Dict[str, Dict[str, Dict[str, Tuple[int, int]]]] = {}
     if not ADJACENT_DIR.exists():
         return out

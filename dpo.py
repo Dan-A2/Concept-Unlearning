@@ -72,6 +72,7 @@ def _apply_lora_if_enabled(updated_model, args):
 def parse_args():
     parser = argparse.ArgumentParser(description="Run DPO unlearning.")
     parser.add_argument("--nu", type=float, default=0.0, help="Noise scale for retain loss.")
+    parser.add_argument("--seed", type=int, default=Args.seed, help="Seed for torch (CPU+CUDA) and numpy.")
     parser.add_argument("--model_path", type=str, default=Args.model_path, help="HuggingFace model ID or local path.")
     parser.add_argument("--model_name", type=str, default=None, help="Short name used for checkpoint dirs. Defaults to the last path segment of --model_path.")
     parser.add_argument("--lora_target_modules", type=str, nargs="+", default=None, help="LoRA target module names (e.g. q_proj v_proj). Defaults to class default.")
@@ -169,6 +170,7 @@ if __name__ == "__main__":
     cli_args = parse_args()
     args.nu = cli_args.nu
     args.model_path = cli_args.model_path
+    args.seed = cli_args.seed
     args.model_name = cli_args.model_name if cli_args.model_name is not None else cli_args.model_path.split("/")[-1]
     if cli_args.lora_target_modules is not None:
         args.lora_target_modules = cli_args.lora_target_modules

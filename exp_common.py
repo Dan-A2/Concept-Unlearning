@@ -1,4 +1,5 @@
-"""Shared helpers for the reviewer-rebuttal experiments (E0-E3).
+"""Shared helpers for the validity analyses (chess_probe_ablation.py, structural_behavioral_correlations.py,
+adjacency_diagnostic.py).
 
 Everything reuses test.py's CoFi/CHess/frob machinery UNCHANGED so the numbers
 are identical to production. The only new concept is the relative shift from
@@ -10,7 +11,7 @@ computed over the log-space-stabilised diagonal Fisher/Hessian vectors. Both
 ||.||_F are test.frob_norm (normalised by 1/sqrt(N)); the normalisation cancels,
 so shift == 100 * frob_norm_drop(X,Y) / frob_norm(X).
 
-Production settings (spec): CoFi 200 docs / max_len 1024 / batch 4; CHess 200
+Default settings of test.py: CoFi 200 docs / max_len 1024 / batch 4; CHess 200
 docs / max_len 512 / batch 8 / K=2 / eps=1e-3; targets {q,k,v,o,gate,up,down}_proj.
 """
 
@@ -25,7 +26,7 @@ import torch
 import test as T   # CoFi/CHess/frob/loaders — reused unchanged
 
 PROJECT_ROOT = Path(__file__).resolve().parent
-RESULTS_DIR = PROJECT_ROOT / "Results" / "rebuttal"
+RESULTS_DIR = PROJECT_ROOT / "Results" / "analysis"
 
 # WMDP base models (original HF checkpoints).
 MODELS = {
@@ -40,7 +41,7 @@ CHESS_K, CHESS_EPS = 2, 1e-3   # eps is hard-coded to 1e-3 inside test.compute_c
 
 
 # ---------------------------------------------------------------------------
-# Determinism (required for E0-L0/L3; harmless elsewhere)
+# Determinism (needed for same-sample reproducibility checks; harmless elsewhere)
 # ---------------------------------------------------------------------------
 
 def setup_determinism():
@@ -115,7 +116,7 @@ def shift(X, Y):
 
 
 # ---------------------------------------------------------------------------
-# Deterministic disjoint sampling (E0 needs TWO disjoint samples per corpus)
+# Deterministic disjoint sampling (two disjoint samples per corpus)
 # ---------------------------------------------------------------------------
 
 def _seed_int(*parts):
@@ -136,7 +137,7 @@ def two_disjoint_samples(texts, n, seed):
 
 
 def one_sample(texts, n, seed):
-    """A single deterministic sample of size n (for L0/L3 same-sample tests)."""
+    """A single deterministic sample of size n (for same-sample tests)."""
     total = len(texts)
     m = min(n, total)
     rng = random.Random(_seed_int("one", seed, total, n))
@@ -189,8 +190,8 @@ def free():
 # Answer-only-masked CoFi / CHess.
 #
 # The whole-sequence primary reuses test.compute_cofi / test.compute_chess
-# UNCHANGED. Answer-token gating is the specific hypothesis E1 tests, so the
-# secondary needs a loss over answer tokens only. These are faithful copies of
+# UNCHANGED. Testing whether CoFi is driven by answer tokens needs, as a
+# secondary, a loss over answer tokens only. These are faithful copies of
 # the production estimators (identical scale_c / lambda / eps / log-space
 # finalize / grad-streaming) with ONE change: labels for the prompt prefix are
 # set to -100. `pairs` is a list of (full_text, prompt_prefix); everything after

@@ -86,7 +86,8 @@ def run_lm_eval(model, tokenizer=None, tasks=None, batch_size="auto",
         adapter_cfg = Path(model) / "adapter_config.json"
         if adapter_cfg.exists():
             with open(adapter_cfg) as f:
-                base = json.load(f)["base_model_name_or_path"]
+                from baselines.paths import remap_path
+                base = remap_path(json.load(f)["base_model_name_or_path"])
             lm = HFLM(pretrained=base, peft=model, dtype="bfloat16",
                       batch_size=batch_size, load_in_4bit=load_in_4bit)
             print(f"  lm-eval tasks: {tasks}  (base={base}, peft={model})")

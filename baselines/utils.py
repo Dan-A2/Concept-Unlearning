@@ -444,6 +444,25 @@ class _StripVtWrapper(torch.nn.Module):
             return getattr(self._peft, name)
 
 
+PHASE1_DIR = "phase1_lora"
+
+
+def merge_phase1_lora(base, path):
+    """Merge a checkpoint's phase-1 LoRA (``<path>/phase1_lora/``) into ``base``.
+
+    Two-phase methods whose final adapter is prompt-based (SPUL) first fine-tune
+    the model with LoRA and train the prompt on the merged result; the phase-1
+    adapter is saved next to the prompt adapter so the evaluated model is the one
+    the prompt was trained on. Without that folder ``base`` is returned unchanged.
+    """
+    p1 = Path(path) / PHASE1_DIR
+    if not (p1 / "adapter_config.json").exists():
+        return base
+    from peft import PeftModel
+    print(f"  merging phase-1 LoRA from {p1}")
+    return PeftModel.from_pretrained(base, str(p1)).merge_and_unload()
+
+
 def load_merged_model(path, base_override=None, load_in_4bit=False):
     """Load a checkpoint for evaluation as a single ready-to-run model.
 
@@ -474,9 +493,12 @@ def load_merged_model(path, base_override=None, load_in_4bit=False):
         from peft import PeftModel
         with open(adapter_cfg) as f:
             cfg = _json.load(f)
-        base_name = base_override or cfg["base_model_name_or_path"]
+        from baselines.paths import remap_path
+        base_name = base_override or remap_path(cfg["base_model_name_or_path"])
         peft_type = str(cfg.get("peft_type", "LORA")).upper()
         base = AutoModelForCausalLM.from_pretrained(base_name, **load_kwargs)
+        if peft_type not in _MERGEABLE_PEFT:
+            base = merge_phase1_lora(base, path)
         model = PeftModel.from_pretrained(base, str(path))
         if peft_type in _MERGEABLE_PEFT:
             model = model.merge_and_unload()

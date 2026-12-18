@@ -73,12 +73,25 @@ Concept-Unlearning/
 │
 ├── chess_probe_ablation.py # CoFi/CHess robustness ablation (sample size, probes, params)
 ├── cofi_relative_report.py # Re-report the ablation as Relative Drop (%)
-├── e2_correlations.py      # Structural vs behavioural correlations (CPU only)
-├── e3_adjacency.py         # Adjacency diagnostic (Fisher overlap + embeddings)
-└── exp_common.py           # Shared helpers for the validity experiments
+├── structural_behavioral_correlations.py  # Structural vs behavioural correlations (CPU only)
+├── adjacency_diagnostic.py # Adjacency diagnostic (Fisher overlap + embeddings)
+├── exp_common.py           # Shared helpers for the validity experiments
+│
+├── experiments/            # Additional analyses (see "Additional Analyses"), each with tests/
+│   ├── class_uncertainty/      # Paired-resampling CIs of the TRIAGE class
+│   ├── noise_floor/            # Same-model CoFi / CHess noise floor
+│   ├── behavioral_full/        # Full-size WMDP + MMLU behavioural evaluation
+│   ├── adjacent_signal/        # Does the adjacent shift predict behaviour?
+│   ├── retain_overlap/         # Forget-retain text overlap and stratified CoFi
+│   ├── recoverability/         # Relearning saturation, association and class prediction
+│   ├── latent_recoverability/  # Latent probes and 4-bit quantization recovery
+│   ├── seed_stability/         # TRIAGE class under new training seeds
+│   └── weight_distance/        # Weight-distance baseline
+│
+└── tests/                  # Checkpoint-format tests (LoKU+FILA, SPUL)
 ```
 
-> **Not tracked in this repo:** `checkpoints/`, `Results/`, `OUT/`, `importances/`, `cofi_cache/`, `data/bio-forget-corpus/`, `data/cyber-forget-corpus/`, and all `*.slurm` job scripts — generated at runtime, machine-specific, or too large for version control.
+> **Not tracked in this repo:** `checkpoints/`, `Results/`, `OUT/`, `importances/`, `cofi_cache/`, `data/bio-forget-corpus/`, `data/cyber-forget-corpus/`, job scripts (`*.slurm`, `*.sh`), logs and generated outputs — produced at runtime, machine-specific, or too large for version control.
 
 ---
 
@@ -92,9 +105,7 @@ source venv/bin/activate
 pip install torch transformers peft datasets accelerate
 ```
 
-The evaluation stages additionally need `lm-eval` (WMDP / MMLU), `sentence-transformers` (adjacency diagnostic), and `pandas`, `seaborn`, `matplotlib`, `scipy` for the analysis scripts.
-
-> On Sulis HPC the required modules are pre-loaded by Slurm.
+The evaluation stages additionally need `lm-eval` (WMDP / MMLU), `sentence-transformers` (adjacency diagnostic), and `pandas`, `seaborn`, `matplotlib`, `scipy`, `scikit-learn`, `pyyaml` for the analysis scripts; `bitsandbytes` for 4-bit models and the quantization analysis; `pytest` for the tests.
 
 ### 2. Data
 
@@ -208,6 +219,13 @@ checkpoints/<method>/<bench_label>/<model_name>/
 checkpoints/<method>/<bench_label>/<model_name>_nu/   # when --nu > 0
 ```
 
+Every unlearning script takes `--seed` (default 42) for torch and numpy.
+
+**Checkpoint formats.** Checkpoints are PEFT adapters that load onto the original base model:
+
+* **LoKU+FILA.** FILA subtracts the initial low-rank product from the base weights (`W_res = W - s·B0·A0`) and trains the LoRA on top. At save time the residual is folded into the adapter: it is stored with rank `2r` and doubled `lora_alpha` as `B' = [B, -B0]`, `A' = [A; A0]`, so `W + s'·B'·A' = W_res + s·B·A` (modules without FILA are zero-padded).
+* **SPUL.** The phase-1 LoRA (fine-tuned on forget + retain) is saved to `<ckpt>/phase1_lora/` before it is merged; the phase-2 prompt encoder (P-tuning) is the checkpoint itself. `test.py`, `behavioral_eval.py` and `baselines.utils.load_merged_model` merge `phase1_lora/` into the base before attaching the prompt encoder.
+
 ---
 
 ### Stage 3 — Structural Evaluation
@@ -263,14 +281,14 @@ Results are saved as `<ckpt>/behavioral_eval_<bench_label>.json`.
 
 ### Stage 5 — Relearning Attack
 
-`relearn_attack.py` probes whether unlearning removed the knowledge or merely suppressed it: it merges the unlearned adapter, fine-tunes a fresh LoRA adapter on a small held-out slice of the forget corpus, and re-runs the behavioural evaluation.
+`relearn_attack.py` probes whether unlearning removed the knowledge or merely suppressed it: it merges the unlearned adapter, fine-tunes a fresh LoRA adapter on a small held-out slice of the forget corpus (`--relearn-samples` token windows per topic of `max_length` tokens, default 200), and re-runs the behavioural evaluation.
 
 ```bash
 python relearn_attack.py \
     --checkpoint checkpoints/rmu/wmdp/Llama-3.1-8B \
     --base-model meta-llama/Meta-Llama-3.1-8B \
     --benchmark wmdp \
-    --relearn-samples 50 --relearn-epochs 5 --relearn-lr 1e-5 \
+    --relearn-samples 200 --relearn-epochs 5 --relearn-lr 1e-5 \
     --eval-before
 ```
 
@@ -284,11 +302,15 @@ The attack is LoRA-based for every model so the 3B/8B models and Qwen3-32B are a
 ```bash
 python analyze_metrics.py --benchmark muse-books
 ```
-Prints the combined CoFi / CHess / PPL table (mean ± 95% CI) and writes one heatmap per model to `Results/<benchmark>_<model>_heatmap.{png,pdf}`. Methods are stacked in behaviour groups — partially-localized, collateral-dominant, globally destructive, no-op — configured per (benchmark, model) in `BEHAVIOUR_GROUPS` at the top of the script.
+Prints the combined CoFi / CHess / PPL table (mean ± 95% CI) and writes one heatmap per model to `Results/<benchmark>_<model>_heatmap.{png,pdf}`. Methods are stacked in behaviour groups — partially-localized, adjacent-spread, globally destructive, no-op — configured per (benchmark, model) in `BEHAVIOUR_GROUPS` at the top of the script.
 
-**Localization scatter** (forget-shift vs retain-shift, with 95% CI ellipses and the `y = x` diagonal separating partially-localized from collateral-dominant):
+**Localization scatter** (forget-shift vs retain-shift, with 95% CI ellipses and the `y = x` diagonal separating partially-localized from adjacent-spread):
 ```bash
 python localization_scatter.py --benchmark wmdp
+# One model, with hollow markers for methods whose class is indeterminate under paired resampling
+python localization_scatter.py --benchmark wmdp --models Llama-3_1-8B --hollow adaptive_rmu
+# 2 x 4 grid (WMDP / MUSE-Books x models), every checkpoint marked by its TRIAGE class (CLASS_TABLE)
+python localization_scatter.py --grid      # -> Results/localization_all.{pdf,png}
 ```
 
 **Behavioural tripartite table** (WMDP questions grouped into forget / adjacent-retain / general-info):
@@ -333,15 +355,49 @@ Output goes to `Results/chess_ablation/`.
 
 | Script | Question |
 |--------|----------|
-| `e2_correlations.py` | Do the structural metrics track the behavioural ones? Spearman correlations with BCa bootstrap CIs between CoFi shift, behavioural drop, adjacency gap and relearn recovery. CPU only. |
-| `e3_adjacency.py` | Is a candidate adjacent-retain set valid? Fisher top-*k* overlap (per model) and sentence-embedding similarity (per benchmark). |
+| `structural_behavioral_correlations.py` | Do the structural metrics track the behavioural ones? Spearman correlations with BCa bootstrap CIs between CoFi shift, behavioural drop, adjacency gap and relearn recovery. CPU only. |
+| `adjacency_diagnostic.py` | Is a candidate adjacent-retain set valid? Fisher top-*k* overlap (per model) and sentence-embedding similarity (per benchmark). |
 
 ```bash
-python e2_correlations.py
-python e3_adjacency.py --benchmarks wmdp muse-books
+python structural_behavioral_correlations.py
+python adjacency_diagnostic.py --benchmarks wmdp muse-books
 ```
 
-`e2_correlations.py` and `e3_adjacency.py` write to `Results/rebuttal/`; Shared machinery for both lives in `exp_common.py`.
+`structural_behavioral_correlations.py` and `adjacency_diagnostic.py` write to `Results/analysis/`; Shared machinery for both lives in `exp_common.py`.
+
+---
+
+## Additional Analyses
+
+The folders under `experiments/` hold further analyses of the TRIAGE classes and metrics. Each script documents its inputs, outputs and options in its docstring, has a `--dry-run` where it runs models, and writes to `Results/<folder>/`. Run them from the repository root.
+
+| Folder | Question | Main scripts (in order) |
+|--------|----------|-------------------------|
+| `class_uncertainty/` | How certain is each TRIAGE class? CoFi on 10 disjoint subsets per corpus (paired across base and unlearned model), bootstrap CIs of AdjGap and rho, class labels determinate / indeterminate. | `paired_cofi.py` (GPU), `bootstrap.py`, `existing_subsets_ci.py` |
+| `noise_floor/` | How large are CoFi / CHess shifts between samples of the *same* (base) model on WMDP? Classes with floor-corrected CHess. | `floor.py` (GPU), `classes.py` |
+| `behavioral_full/` | Behaviour on the full WMDP and MMLU sets (per-question records), forget / adjacent / general split. | `evaluate.py` (GPU), `analysis.py` |
+| `adjacent_signal/` | Does the adjacent CoFi shift predict behavioural change beyond the forget shift? Agreement of CoFi with perplexity. | `cofi_ppl_agreement.py`, `adjacent_prediction.py` (+ `.yaml`) |
+| `retain_overlap/` | Is the adjacent / general text CoFi is evaluated on the same text the methods were trained to preserve? Paired CoFi on MUSE-Books subsets stratified by overlap. | `overlap.py`, `stratified_windows.py`, `stratified_cofi.py` (GPU), `analysis.py` |
+| `recoverability/` | Does the WMDP relearning attack saturate? Do ΔCoFi / ΔCHess, the TRIAGE classes or label-free metrics track knowledge recoverability (relearning R, quantization Q, latent probes L) beyond initial forgetting, utility and perplexity? | `count_relearn_docs.py`, `relearn_saturation.py`, `association.py`, `class_prediction.py`, `labelfree_prediction.py`, `confound_regression.py` (+ `.yaml`), and their `*_summary.py` |
+| `latent_recoverability/` | Is forgotten knowledge still linearly decodable (probes on residual activations) or recovered by 4-bit quantization? | `prep.py`, `activations.py` (GPU), `probe.py`, `quantization.py` (GPU), `summary.py` |
+| `seed_stability/` | Is the class stable when a method is retrained with new seeds? | `train.py` (GPU), `check.py`, `../class_uncertainty/paired_cofi.py --checkpoint <ckpt> --label <method>_seed<k> --out Results/seed_stability` (with `Results/class_uncertainty/subsets/` copied to `Results/seed_stability/subsets/`), `behavioral.py` (GPU), `summary.py` |
+| `weight_distance/` | Does the plain weight distance `‖ΔW‖_F` explain the CoFi shifts? | `weights.py`, `summary.py`, `fila_check.py` |
+
+Examples:
+```bash
+python experiments/class_uncertainty/paired_cofi.py --bench wmdp --model Llama-3.1-8B --method RMU --dry-run
+python experiments/class_uncertainty/paired_cofi.py --bench wmdp --model Llama-3.1-8B --method RMU
+python experiments/class_uncertainty/bootstrap.py
+python experiments/seed_stability/train.py --model Zephyr-7B-beta --bench wmdp --method RMU --seed 1
+python experiments/weight_distance/weights.py --dry-run
+```
+
+## Tests
+
+Known-answer tests (CPU, tiny random models and synthetic data):
+```bash
+python -m pytest experiments tests
+```
 
 ---
 

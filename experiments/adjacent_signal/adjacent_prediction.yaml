@@ -1,0 +1,34 @@
+# Does CoFi's adjacent signal predict behavioural damage on adjacent content beyond forget and
+# general behaviour? Configuration of adjacent_prediction.py (CPU only). Paths are relative to the repo root.
+behav_scores: Results/behavioral_full/partition_scores.csv
+paired_summary: Results/class_uncertainty/summary.csv     # 10-subset point estimates (where available)
+existing_subsets_ci: Results/class_uncertainty/existing_subsets/existing_subsets_ci.csv   # TRIAGE class per checkpoint
+cofi_cache: cofi_cache
+relearn_dir: Results/relearn/wmdp
+wdist_weight_dist: Results/weight_distance/weight_dist.csv   # used only if it exists
+out_dir: Results/adjacent_signal/adjacent_prediction
+
+seed: 0
+n_perm: 10000
+
+# Targets: column -> (score of the controls delta_F / delta_G, label)
+targets:
+  dA_p:      {score: p,   label: primary}        # delta_A on mean p_correct (relative drop, %)
+  dA_acc:    {score: acc, label: secondary}      # delta_A on accuracy
+  dA_RL_acc: {score: acc, label: secondary}      # post-relearning minus post-unlearning adjacent accuracy
+                                                 # (points), on behavioral_eval.py's 20-per-subject subsets
+controls: [dF, dG]                  # of the target's score; plus model fixed effects
+predictor_sets:                     # one row each; a list = entered together
+  - [cofi_A]
+  - [AdjGap]
+  - [logppl_A]
+  - [weight_dist]
+  - [cofi_A, logppl_A]
+additional_predictor_sets:          # AdjGap beyond adjacent perplexity
+  - [AdjGap, logppl_A]
+samples: [all, nondestructive]      # nondestructive = TRIAGE class != G
+# CoFi source: 10-subset paired estimates where they exist, the 3-subset test.py values elsewhere;
+# the additional source uses the 3-subset values for every model.
+cofi_sources: {paired_where_available: primary, three_subsets: additional}
+adjacent_sets: {main: primary, extended: additional}   # adjacent question sets of behavioral_full/analysis.py
+ppl_aggregation: log_mean_ratio     # log10(mean_s PPL_unl / PPL_base), as analyze_metrics.py

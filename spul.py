@@ -7,8 +7,10 @@ Implements the algorithm from:
 
 Two-phase approach:
   Phase 1 — LoRA fine-tuning on combined forget + retain data, so the
-            model internalises the knowledge to be unlearned.  LoRA
-            weights are merged back into the base model afterwards.
+            model internalises the knowledge to be unlearned.  The LoRA
+            adapter is saved to <checkpoint>/phase1_lora/ and merged into
+            the base model; the evaluation loaders merge it again before
+            attaching the prompt (baselines.utils.merge_phase1_lora).
   Phase 2 — P-tuning (soft prompt) unlearning.  The LLM weights stay
             frozen; only a prompt encoder is trained with three losses:
               1. Forget GA   — gradient ascent (negated CE) on forget data.
@@ -74,6 +76,7 @@ def _get_model_device(model):
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Run SPUL (Soft Prompt Unlearning).")
+    parser.add_argument("--seed", type=int, default=Args.seed, help="Seed for torch (CPU+CUDA) and numpy.")
     parser.add_argument("--model_path", type=str, default=Args.model_path,
                         help="HuggingFace model ID or local path.")
     parser.add_argument("--model_name", type=str, default=None,
@@ -105,9 +108,9 @@ def parse_args():
 # Phase 1: LoRA fine-tuning
 # ================================================================
 
-def _run_finetune(model, tokenizer, forget_data_list, retain_data_list, args):
+def _run_finetune(model, tokenizer, forget_data_list, retain_data_list, args, save_dir=None):
     """Fine-tune the base model on combined forget + retain data with LoRA,
-    then merge LoRA weights back into the base model."""
+    save the adapter to <save_dir>/phase1_lora/, then merge it into the base model."""
     if args.finetune_steps <= 0:
         print("Skipping Phase 1 (finetune_steps <= 0)")
         return model
@@ -167,7 +170,10 @@ def _run_finetune(model, tokenizer, forget_data_list, retain_data_list, args):
 
     tokenizer.truncation_side = truncation_side
 
-    # Merge LoRA weights into the base model
+    # Save the phase-1 adapter (the prompt is trained on top of it), then merge it
+    if save_dir is not None:
+        from baselines.utils import PHASE1_DIR
+        model.save_pretrained(str(Path(save_dir) / PHASE1_DIR))
     model = model.merge_and_unload()
     print("Phase 1 complete: LoRA merged into base model.")
     return model
@@ -297,6 +303,7 @@ if __name__ == "__main__":
     args = Args()
     cli_args = parse_args()
     args.model_path = cli_args.model_path
+    args.seed = cli_args.seed
     args.model_name = (cli_args.model_name if cli_args.model_name is not None
                        else cli_args.model_path.split("/")[-1])
     args.finetune_lr = cli_args.finetune_lr
@@ -313,7 +320,7 @@ if __name__ == "__main__":
     apply_benchmark_config(args, cli_args.benchmark, cli_args.tofu_split, cli_args.muse_corpus)
 
     save_path = SCRIPT_DIR / f"checkpoints/spul/{args.bench_label}/{args.model_name}"
-    if save_path.exists():
+    if (save_path / "adapter_config.json").exists():
         print(f"Unlearned model already saved at {save_path}; skipping.")
         import sys; sys.exit(0)
 
@@ -337,7 +344,7 @@ if __name__ == "__main__":
     )
 
     # Phase 1: LoRA fine-tune on forget + retain, then merge
-    model = _run_finetune(model, tokenizer, forget_data_list, retain_data_list, args)
+    model = _run_finetune(model, tokenizer, forget_data_list, retain_data_list, args, save_dir=save_path)
 
     # Create frozen reference from fine-tuned model
     frozen_model = deepcopy(model)

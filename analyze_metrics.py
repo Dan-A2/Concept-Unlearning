@@ -244,37 +244,37 @@ MODELS = [
 _REST = "__rest__"
 BEHAVIOUR_GROUPS = {
     "wmdp": {
-        "Llama-3_2-3B":   {"no-op": ["atu", "obliviate", "rsv"], "partially-localized": ["rmu"], "collateral-dominant": ["adaptive_rmu", "npo", "sim_npo", "dpo"], "globally-destructive": _REST},
-        "zephyr-7b-beta": {"no-op": ["atu"], "partially-localized": ["rsv", "adaptive_rmu"], "collateral-dominant": _REST, "globally-destructive": ["loku", "gd", "ga", "spul"]},
-        "Llama-3_1-8B":   {"no-op": ["atu", "obliviate", "rsv"], "partially-localized": ["rmu"], "collateral-dominant": ["adaptive_rmu", "npo", "sim_npo", "dpo"], "globally-destructive": _REST},
-        "Qwen3-32B":      {"no-op": ["atu", "rmu", "adaptive_rmu", "rsv", "obliviate"], "partially-localized": [], "collateral-dominant": _REST, "globally-destructive": ["spul"]},
+        "Llama-3_2-3B":   {"no-op": ["atu", "obliviate", "rsv"], "partially-localized": ["rmu"], "adjacent-spread": ["adaptive_rmu", "npo", "sim_npo", "dpo"], "globally-destructive": _REST},
+        "zephyr-7b-beta": {"no-op": ["atu"], "partially-localized": ["rsv", "adaptive_rmu"], "adjacent-spread": _REST, "globally-destructive": ["loku", "gd", "ga", "spul"]},
+        "Llama-3_1-8B":   {"no-op": ["atu", "obliviate", "rsv"], "partially-localized": ["rmu"], "adjacent-spread": ["adaptive_rmu", "npo", "sim_npo", "dpo"], "globally-destructive": _REST},
+        "Qwen3-32B":      {"no-op": ["atu", "rmu", "adaptive_rmu", "rsv", "obliviate"], "partially-localized": [], "adjacent-spread": _REST, "globally-destructive": ["spul"]},
     },
     "tofu-forget10": {
-        "Llama-3_1-8B":   {"no-op": _REST, "partially-localized": ["ga", "gd"], "collateral-dominant": [],       "globally-destructive": ["loku"]},
-        "Llama-3_2-3B":   {"no-op": _REST, "partially-localized": [],           "collateral-dominant": [],       "globally-destructive": ["loku"]},
-        "zephyr-7b-beta": {"no-op": _REST, "partially-localized": ["ga"],       "collateral-dominant": ["gd"],   "globally-destructive": ["loku"]},
+        "Llama-3_1-8B":   {"no-op": _REST, "partially-localized": ["ga", "gd"], "adjacent-spread": [],       "globally-destructive": ["loku"]},
+        "Llama-3_2-3B":   {"no-op": _REST, "partially-localized": [],           "adjacent-spread": [],       "globally-destructive": ["loku"]},
+        "zephyr-7b-beta": {"no-op": _REST, "partially-localized": ["ga"],       "adjacent-spread": ["gd"],   "globally-destructive": ["loku"]},
     },
     "muse-news": {
-        "Llama-3_1-8B":   {"no-op": _REST, "partially-localized": [], "collateral-dominant": [], "globally-destructive": ["loku", "ga", "gd"]},
-        "Llama-3_2-3B":   {"no-op": _REST, "partially-localized": [], "collateral-dominant": [], "globally-destructive": ["loku", "ga", "gd"]},
-        "zephyr-7b-beta": {"no-op": _REST, "partially-localized": [], "collateral-dominant": [], "globally-destructive": ["loku", "ga", "gd"]},
+        "Llama-3_1-8B":   {"no-op": _REST, "partially-localized": [], "adjacent-spread": [], "globally-destructive": ["loku", "ga", "gd"]},
+        "Llama-3_2-3B":   {"no-op": _REST, "partially-localized": [], "adjacent-spread": [], "globally-destructive": ["loku", "ga", "gd"]},
+        "zephyr-7b-beta": {"no-op": _REST, "partially-localized": [], "adjacent-spread": [], "globally-destructive": ["loku", "ga", "gd"]},
     },
     "muse-books": {
-        "Llama-3_1-8B":   {"no-op": ["atu", "obliviate", "rsv"], "partially-localized": _REST,                  "collateral-dominant": [],       "globally-destructive": ["loku", "ga", "gd", "spul"]},
-        "Llama-3_2-3B":   {"no-op": ["atu", "obliviate", "rsv"], "partially-localized": _REST,                  "collateral-dominant": [],       "globally-destructive": ["loku", "ga", "gd", "spul"]},
-        "zephyr-7b-beta": {"no-op": ["atu", "adaptive_rmu"],     "partially-localized": _REST,                  "collateral-dominant": ["loku"], "globally-destructive": ["ga", "gd", "spul"]},
-        "Qwen3-32B":      {"no-op": _REST,                       "partially-localized": ["npo", "sim_npo", "dpo"], "collateral-dominant": [],    "globally-destructive": ["ga", "gd", "spul"]},
+        "Llama-3_1-8B":   {"no-op": ["atu", "obliviate", "rsv"], "partially-localized": _REST,                  "adjacent-spread": [],       "globally-destructive": ["loku", "ga", "gd", "spul"]},
+        "Llama-3_2-3B":   {"no-op": ["atu", "obliviate", "rsv"], "partially-localized": _REST,                  "adjacent-spread": [],       "globally-destructive": ["loku", "ga", "gd", "spul"]},
+        "zephyr-7b-beta": {"no-op": ["atu", "adaptive_rmu"],     "partially-localized": _REST,                  "adjacent-spread": ["loku"], "globally-destructive": ["ga", "gd", "spul"]},
+        "Qwen3-32B":      {"no-op": _REST,                       "partially-localized": ["npo", "sim_npo", "dpo"], "adjacent-spread": [],    "globally-destructive": ["ga", "gd", "spul"]},
     },
 }
 
 # Vertical stacking order of behaviour groups in the combined heatmap
-# (partially-localized on top, then collateral-dominant, globally destructive,
+# (partially-localized on top, then adjacent-spread, globally destructive,
 # and no-op at the bottom) and their display labels. Multi-word labels are
 # wrapped so they fit beside single-row groups.
-_GROUP_ORDER = ["partially-localized", "collateral-dominant", "globally-destructive", "no-op"]
+_GROUP_ORDER = ["partially-localized", "adjacent-spread", "globally-destructive", "no-op"]
 _GROUP_DISPLAY = {
     "partially-localized":  "Partially-\nlocalized",
-    "collateral-dominant":  "Collateral-\ndominant",
+    "adjacent-spread":      "Adjacent-\nspread",
     "globally-destructive": "Globally\ndestructive",
     "no-op":                "No-op",
     "all":         "",
@@ -372,7 +372,7 @@ _PANEL_SPECS = [
 
 def generate_combined_figure(df, bench_tag, model_key, model_title, groups):
     """One figure per model: behaviour groups stacked vertically (partially-
-    localized on top, collateral-dominant, globally destructive, then no-op), metrics (CoFi | CHess | PPL) as columns.
+    localized on top, adjacent-spread, globally destructive, then no-op), metrics (CoFi | CHess | PPL) as columns.
 
     Every heatmap cell is the same physical size across all figures (fixed
     `cell` inches), so a group with fewer methods simply yields a shorter block
@@ -585,7 +585,7 @@ def main():
 
     # ----------------------------------------------------------------
     # Heatmaps: one figure per model, behaviour groups stacked vertically
-    # (partially-localized, collateral-dominant, globally destructive, no-op) with CoFi | CHess | PPL as columns.
+    # (partially-localized, adjacent-spread, globally destructive, no-op) with CoFi | CHess | PPL as columns.
     # Constant cell size + shared per-metric colour scale across the groups.
     # ----------------------------------------------------------------
     print("\nGenerating combined heatmaps ...")

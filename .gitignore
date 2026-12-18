@@ -3,20 +3,40 @@ data/bio-forget-corpus/
 data/cyber-forget-corpus/
 data/inject-A/
 data/inject-F/
-OUT/
 
-# Slurm job files
-*.slurm
-*.out
-
-# Large output directories
+# Outputs, caches and weights
 Results/
+OUT/
 importances/
 cofi_cache/
 checkpoints/
+*.safetensors
+*.pt
+*.bin
+*.npy
+*.npz
+*.parquet
+
+# Job scripts, logs and documents
+*.slurm
+*.sh
+*.out
+*.err
+*.log
+*.pdf
+*.txt
+*.md
+!README.md
+
+# experiments/: only code (scripts, tests, yaml configs) is tracked
+experiments/**
+!experiments/**/
+!experiments/**/*.py
+!experiments/**/*.yaml
 
 # Python cache
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
+.pytest_cache/
