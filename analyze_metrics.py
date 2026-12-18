@@ -237,9 +237,10 @@ MODELS = [
     ("Qwen3-32B",      "Qwen3-32B"),
 ]
 
-# Behaviour categories per (benchmark, model): {group_name: [method_keys] | _REST}.
-# _REST means "every method not explicitly listed in another group of this
-# model". Benchmarks/models NOT listed here fall back to a single "all" group
+# Behaviour categories per (benchmark, model): {group_name: [row selectors] | _REST}.
+# A selector is a method key ("rmu": base and nu rows), "<method>:base" or
+# "<method>:nu" (one variant only). _REST means "every method not explicitly
+# listed in another group of this model"; it may also appear inside a list. Benchmarks/models NOT listed here fall back to a single "all" group
 # (every method plotted together) — e.g. TOFU / Qwen3-32B, which has no runs.
 _REST = "__rest__"
 BEHAVIOUR_GROUPS = {
@@ -262,7 +263,7 @@ BEHAVIOUR_GROUPS = {
     "muse-books": {
         "Llama-3_1-8B":   {"no-op": ["atu", "obliviate", "rsv"], "partially-localized": _REST,                  "adjacent-spread": [],       "globally-destructive": ["loku", "ga", "gd", "spul"]},
         "Llama-3_2-3B":   {"no-op": ["atu", "obliviate", "rsv"], "partially-localized": _REST,                  "adjacent-spread": [],       "globally-destructive": ["loku", "ga", "gd", "spul"]},
-        "zephyr-7b-beta": {"no-op": ["atu", "adaptive_rmu"],     "partially-localized": _REST,                  "adjacent-spread": ["loku"], "globally-destructive": ["ga", "gd", "spul"]},
+        "zephyr-7b-beta": {"no-op": ["atu", "adaptive_rmu:base"], "partially-localized": [_REST, "adaptive_rmu:nu"], "adjacent-spread": ["loku"], "globally-destructive": ["ga", "gd", "spul"]},
         "Qwen3-32B":      {"no-op": _REST,                       "partially-localized": ["npo", "sim_npo", "dpo"], "adjacent-spread": [],    "globally-destructive": ["ga", "gd", "spul"]},
     },
 }
@@ -318,13 +319,18 @@ def _resolve_groups(benchmark, model_key, present_methods):
     explicit = set()
     for methods in cfg.values():
         if isinstance(methods, list):
-            explicit.update(methods)
+            explicit.update(m.split(":")[0] for m in methods if m != _REST)
+    rest = sorted(present_methods - explicit)
     out = []
     for group_name, methods in cfg.items():
-        if methods == _REST:
-            resolved = sorted(present_methods - explicit)
-        else:
-            resolved = [m for m in methods if m in present_methods]
+        resolved = []
+        for m in ([methods] if methods == _REST else methods):
+            if m == _REST:
+                resolved += rest
+            elif m.split(":")[0] in present_methods:
+                resolved.append(m)
+        if methods == _REST or _REST in methods:
+            resolved.sort(key=lambda m: m.split(":")[0])
         out.append((group_name, resolved))
     return out
 
@@ -340,14 +346,17 @@ def _group_pivot(df, metric, model_key, methods, log_scale):
     if s.empty:
         return None
     s["_method"] = s["Algorithm_Model"].str.split("/").str[0]
-    s = s[s["_method"].isin(methods)]
+    s["_nu"] = s["Algorithm_Model"].str.contains("_nu", regex=False)
+    variant = s["_nu"].map({True: "nu", False: "base"})
+    s = s[s["_method"].isin(methods) | (s["_method"] + ":" + variant).isin(methods)]
     if s.empty:
         return None
 
     s["_row"] = s["Algorithm_Model"].map(_row_label)
     s["_col"] = s["Dataset"].map(lambda d: _DATASET_DISPLAY.get(d, d))
-    pos = {m: i for i, m in enumerate(methods)}
-    s["_nu"] = s["Algorithm_Model"].str.contains("_nu", regex=False)
+    pos = {}
+    for i, m in enumerate(methods):
+        pos.setdefault(m.split(":")[0], i)
 
     order = {}
     for _, r in s.iterrows():
